@@ -1,0 +1,266 @@
+---
+import { env } from 'cloudflare:workers';
+import { Badge, Button, Card, Empty } from '@asvia/ui-astro';
+import AppLayout from '../../../layouts/AppLayout.astro';
+import { formatCurrency, formatDate } from '../../../lib/format';
+
+const { tenantId } = Astro.params;
+const member = Astro.locals.tenantMember!;
+const db = env.DB;
+
+// 1. Ambil detail bisnis (Tenant)
+const tenant = await db
+  .prepare(`SELECT id, name, currency, profit_sharing_mode FROM tenants WHERE id = ?1`)
+  .bind(tenantId)
+  .first<{
+    id: string;
+    name: string;
+    currency: string;
+    profit_sharing_mode: 'TENANT_WIDE' | 'PER_BRANCH';
+  }>();
+
+if (!tenant) {
+  return Astro.redirect('/app');
+}
+
+const isOwner = member.roles.includes('OWNER');
+const isOperator = member.roles.includes('OPERATOR');
+const isInvestor = member.roles.includes('INVESTOR');
+
+// 2. Ambil ringkasan total pemasukan & pengeluaran
+const cashflowSummary = await db
+  .prepare(
+    `SELECT
+       COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0) AS total_income,
+       COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS total_expense
+     FROM transactions
+     WHERE tenant_id = ?1`
+  )
+  .bind(tenantId)
+  .first<{ total_income: number; total_expense: number }>();
+
+const totalIncome = cashflowSummary?.total_income ?? 0;
+const totalExpense = cashflowSummary?.total_expense ?? 0;
+const netProfit = totalIncome - totalExpense;
+
+// 3. Ambil total modal aktif
+const capitalSummary = await db
+  .prepare(
+    `SELECT COALESCE(SUM(capital_amount), 0) AS total_capital
+     FROM investments
+     WHERE tenant_id = ?1 AND status = 'ACTIVE'`
+  )
+  .bind(tenantId)
+  .first<{ total_capital: number }>();
+
+const totalCapital = capitalSummary?.total_capital ?? 0;
+
+// 4. Ambil daftar cabang beserta ringkasan labanya
+const branchesResult = await db
+  .prepare(
+    `SELECT
+       b.id,
+       b.name,
+       COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amount ELSE 0 END), 0) AS income,
+       COALESCE(SUM(CASE WHEN t.type = 'EXPENSE' THEN t.amount ELSE 0 END), 0) AS expense
+     FROM branches b
+     LEFT JOIN transactions t ON t.branch_id = b.id
+     WHERE b.tenant_id = ?1 AND b.is_active = 1
+     GROUP BY b.id, b.name
+     ORDER BY b.created_at ASC`
+  )
+  .bind(tenantId)
+  .all<{ id: string; name: string; income: number; expense: number }>();
+
+// 5. Ambil 5 transaksi terbaru
+const recentTxResult = await db
+  .prepare(
+    `SELECT
+       t.id,
+       t.type,
+       t.amount,
+       t.transaction_date,
+       t.description,
+       b.name AS branch_name,
+       tc.name AS category_name,
+       tm.display_name AS created_by_name
+     FROM transactions t
+     JOIN branches b ON b.id = t.branch_id
+     LEFT JOIN transaction_categories tc ON tc.id = t.category_id
+     JOIN tenant_members tm ON tm.id = t.created_by_member_id
+     WHERE t.tenant_id = ?1
+     ORDER BY t.transaction_date DESC, t.created_at DESC
+     LIMIT 5`
+  )
+  .bind(tenantId)
+  .all<{
+    id: string;
+    type: 'INCOME' | 'EXPENSE';
+    amount: number;
+    transaction_date: string;
+    description: string | null;
+    branch_name: string;
+    category_name: string | null;
+    created_by_name: string;
+  }>();
+---
+
+<AppLayout
+  title={tenant.name}
+  tenantName={tenant.name}
+  tenantId={tenant.id}
+  roles={member.roles}
+>
+  {/* Header & Tombol Aksi Cepat */}
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+    <div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold tracking-tight">{tenant.name}</h1>
+        <Badge tone="accent">
+          {tenant.profit_sharing_mode === 'TENANT_WIDE' ? 'Gabungan Bisnis' : 'Per Cabang'}
+        </Badge>
+      </div>
+      <p class="text-sm text-muted mt-1">
+        Halo, <span class="font-medium text-ink">{member.display_name}</span> • Ringkasan performa keuangan bisnis Anda.
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5">
+      {(isOwner || isOperator) && (
+        <Button variant="primary" href={`/app/${tenant.id}/transactions`}>
+          + Catat Transaksi
+        </Button>
+      )}
+      {isOwner && (
+        <Button variant="secondary" href={`/app/${tenant.id}/members`}>
+          + Tambah Anggota
+        </Button>
+      )}
+    </div>
+  </div>
+
+  {/* 4 Kartu Metrik Utama */}
+  <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+    <Card padding="md">
+      <p class="text-xs font-medium text-muted uppercase tracking-wider">Total Pemasukan</p>
+      <p class="text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-2">
+        {formatCurrency(totalIncome, tenant.currency)}
+      </p>
+    </Card>
+
+    <Card padding="md">
+      <p class="text-xs font-medium text-muted uppercase tracking-wider">Total Pengeluaran</p>
+      <p class="text-xl font-bold text-red-600 dark:text-red-400 mt-2">
+        {formatCurrency(totalExpense, tenant.currency)}
+      </p>
+    </Card>
+
+    <Card padding="md">
+      <p class="text-xs font-medium text-muted uppercase tracking-wider">Laba Bersih Berjalan</p>
+      <p
+        class:list={[
+          'text-xl font-bold mt-2',
+          netProfit >= 0 ? 'text-ink' : 'text-red-600 dark:text-red-400',
+        ]}
+      >
+        {formatCurrency(netProfit, tenant.currency)}
+      </p>
+    </Card>
+
+    {(isOwner || isInvestor) && (
+      <Card padding="md">
+        <p class="text-xs font-medium text-muted uppercase tracking-wider">Total Modal Aktif</p>
+        <p class="text-xl font-bold text-ink mt-2">
+          {formatCurrency(totalCapital, tenant.currency)}
+        </p>
+      </Card>
+    )}
+  </div>
+
+  {/* Grid 2 Kolom: Performa Cabang & Transaksi Terakhir */}
+  <div class="grid lg:grid-cols-5 gap-6">
+    {/* Kolom Kiri: Daftar Cabang */}
+    <Card padding="md" class="lg:col-span-2">
+      <div slot="header" class="flex items-center justify-between">
+        <h2 class="font-semibold text-base text-ink">Performa Cabang</h2>
+        {isOwner && (
+          <Button variant="ghost" size="sm" href={`/app/${tenant.id}/branches`}>
+            Kelola
+          </Button>
+        )}
+      </div>
+
+      <div class="space-y-3">
+        {branchesResult.results.map((branch) => {
+          const branchNet = branch.income - branch.expense;
+          return (
+            <div class="p-3.5 rounded-xl border border-border bg-bg/60">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold text-sm text-ink">{branch.name}</span>
+                <span
+                  class:list={[
+                    'text-xs font-bold',
+                    branchNet >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-600 dark:text-red-400',
+                  ]}
+                >
+                  {formatCurrency(branchNet, tenant.currency)}
+                </span>
+              </div>
+              <div class="flex items-center justify-between text-xs text-muted mt-2">
+                <span>Masuk: {formatCurrency(branch.income, tenant.currency)}</span>
+                <span>Keluar: {formatCurrency(branch.expense, tenant.currency)}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+
+    {/* Kolom Kanan: Transaksi Terbaru */}
+    <Card padding="md" class="lg:col-span-3">
+      <div slot="header" class="flex items-center justify-between">
+        <h2 class="font-semibold text-base text-ink">Transaksi Terbaru</h2>
+        {(isOwner || isOperator) && (
+          <Button variant="ghost" size="sm" href={`/app/${tenant.id}/transactions`}>
+            Lihat Semua &rarr;
+          </Button>
+        )}
+      </div>
+
+      {recentTxResult.results.length === 0 ? (
+        <Empty
+          title="Belum Ada Transaksi"
+          description="Catat pemasukan atau pengeluaran pertama untuk mulai memantau arus kas."
+        />
+      ) : (
+        <div class="divide-y divide-border">
+          {recentTxResult.results.map((tx) => (
+            <div class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-4">
+              <div class="min-w-0">
+                <p class="text-sm font-medium text-ink truncate">
+                  {tx.description || tx.category_name || 'Transaksi'}
+                </p>
+                <p class="text-xs text-muted mt-0.5">
+                  {tx.branch_name} • {formatDate(tx.transaction_date)} • oleh {tx.created_by_name}
+                </p>
+              </div>
+              <span
+                class:list={[
+                  'text-sm font-bold whitespace-nowrap',
+                  tx.type === 'INCOME'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400',
+                ]}
+              >
+                {tx.type === 'INCOME' ? '+' : '-'}
+                {formatCurrency(tx.amount, tenant.currency)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  </div>
+</AppLayout>

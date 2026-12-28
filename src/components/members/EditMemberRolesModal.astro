@@ -1,0 +1,44 @@
+---
+import { actions } from 'astro:actions';
+import { Button, Checkbox, Dialog } from '@asvia/ui-astro';
+
+interface Props {
+  tenantId: string;
+}
+
+const { tenantId } = Astro.props;
+const roles = ['INVESTOR', 'OPERATOR', 'OWNER'] as const;
+---
+
+<Dialog
+  id="modal-edit-roles"
+  title="Ubah Peran Anggota"
+  subtitle="Satu anggota dapat memiliki lebih dari satu peran sekaligus."
+  size="sm"
+>
+  <form method="POST" action={actions.updateMemberRoles} class="space-y-4">
+    <input type="hidden" name="tenantId" value={tenantId} />
+    <input type="hidden" name="memberId" id="edit-role-member-id" />
+
+    <p class="text-sm text-muted">
+      Anggota: <strong id="edit-role-member-name" class="text-ink"></strong>
+    </p>
+
+    <div class="space-y-2">
+      {roles.map((role) => (
+        <div class="p-2.5 rounded-xl border border-border bg-bg/50">
+          <Checkbox name="roles" value={role} label={role} data-role-checkbox />
+        </div>
+      ))}
+    </div>
+
+    <div class="pt-3 border-t border-border flex justify-end gap-2">
+      <Button variant="secondary" size="sm" data-close-modal>
+        Batal
+      </Button>
+      <Button variant="primary" size="sm" type="submit">
+        Simpan Peran
+      </Button>
+    </div>
+  </form>
+</Dialog>

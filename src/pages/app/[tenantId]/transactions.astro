@@ -1,0 +1,326 @@
+---
+import { actions } from 'astro:actions';
+import { env } from 'cloudflare:workers';
+import {
+  Alert,
+  Badge,
+  Button,
+  Dialog,
+  Empty,
+  Input,
+  Select,
+  Table,
+} from '@asvia/ui-astro';
+import AppLayout from '../../../layouts/AppLayout.astro';
+import { formatCurrency, formatDate } from '../../../lib/format';
+
+const { tenantId } = Astro.params;
+const member = Astro.locals.tenantMember!;
+const db = env.DB;
+
+const isOwner = member.roles.includes('OWNER');
+const isOperator = member.roles.includes('OPERATOR');
+
+if (!isOwner && !isOperator) {
+  return Astro.redirect(`/app/${tenantId}`);
+}
+
+const tenant = await db
+  .prepare(`SELECT id, name, currency FROM tenants WHERE id = ?1`)
+  .bind(tenantId)
+  .first<{ id: string; name: string; currency: string }>();
+
+if (!tenant) {
+  return Astro.redirect('/app');
+}
+
+const createResult = Astro.getActionResult(actions.createTransaction);
+
+// 1. Ambil daftar cabang (Owner melihat semua cabang; Operator hanya cabang tugasnya)
+const branchesQuery = isOwner
+  ? db.prepare(`SELECT id, name FROM branches WHERE tenant_id = ?1 AND is_active = 1 ORDER BY created_at ASC`).bind(tenantId)
+  : db
+      .prepare(
+        `SELECT b.id, b.name
+         FROM branches b
+         JOIN branch_operators bo ON bo.branch_id = b.id
+         WHERE b.tenant_id = ?1 AND b.is_active = 1 AND bo.tenant_member_id = ?2
+         ORDER BY b.created_at ASC`
+      )
+      .bind(tenantId, member.id);
+
+const branchesResult = await branchesQuery.all<{ id: string; name: string }>();
+const branchOptions = branchesResult.results.map((b) => ({ label: b.name, value: b.id }));
+
+// 2. Ambil daftar kategori transaksi
+const categoriesResult = await db
+  .prepare(`SELECT id, name, type FROM transaction_categories WHERE tenant_id = ?1 ORDER BY type ASC, name ASC`)
+  .bind(tenantId)
+  .all<{ id: string; name: string; type: 'INCOME' | 'EXPENSE' }>();
+
+const categoryOptions = categoriesResult.results.map((c) => ({
+  label: `${c.type === 'INCOME' ? '[Masuk]' : '[Keluar]'} ${c.name}`,
+  value: c.id,
+}));
+
+// 3. Ambil riwayat transaksi (Filter cabang untuk Operator)
+const allowedBranchIds = branchesResult.results.map((b) => b.id);
+const txRows =
+  allowedBranchIds.length === 0
+    ? { results: [] }
+    : await db
+        .prepare(
+          `SELECT
+             t.id,
+             t.type,
+             t.amount,
+             t.transaction_date,
+             t.description,
+             t.tags,
+             b.name AS branch_name,
+             tc.name AS category_name,
+             tm.display_name AS created_by_name
+           FROM transactions t
+           JOIN branches b ON b.id = t.branch_id
+           LEFT JOIN transaction_categories tc ON tc.id = t.category_id
+           JOIN tenant_members tm ON tm.id = t.created_by_member_id
+           WHERE t.tenant_id = ?1
+             ${!isOwner ? `AND t.branch_id IN (${allowedBranchIds.map(() => '?').join(',')})` : ''}
+           ORDER BY t.transaction_date DESC, t.created_at DESC
+           LIMIT 50`
+        )
+        .bind(tenantId, ...(!isOwner ? allowedBranchIds : []))
+        .all<{
+          id: string;
+          type: 'INCOME' | 'EXPENSE';
+          amount: number;
+          transaction_date: string;
+          description: string | null;
+          tags: string | null;
+          branch_name: string;
+          category_name: string | null;
+          created_by_name: string;
+        }>();
+
+const todayStr = new Date().toISOString().split('T')[0];
+---
+
+<AppLayout
+  title="Transaksi Harian"
+  tenantName={tenant.name}
+  tenantId={tenant.id}
+  roles={member.roles}
+>
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight">Transaksi Harian</h1>
+      <p class="text-sm text-muted mt-1">
+        Catat pemasukan dan pengeluaran cabang beserta kategori dan catatan atribut tambahan.
+      </p>
+    </div>
+
+    {branchOptions.length > 0 && (
+      <Button variant="primary" data-open-dialog="dialog-add-tx" class="shrink-0">
+        + Catat Transaksi
+      </Button>
+    )}
+  </div>
+
+  {createResult?.error && (
+    <Alert tone="danger" title="Gagal Menyimpan Transaksi" class="mb-6">
+      {createResult.error.message}
+    </Alert>
+  )}
+
+  {createResult?.data && (
+    <Alert tone="success" title="Transaksi Tersimpan" dismissible class="mb-6">
+      Pencatatan arus kas berhasil ditambahkan ke buku kas cabang.
+    </Alert>
+  )}
+
+  {branchOptions.length === 0 ? (
+    <Empty
+      title="Belum Ada Akses Cabang"
+      description="Anda belum ditugaskan ke cabang mana pun untuk mencatat transaksi. Hubungi Owner bisnis."
+    />
+  ) : txRows.results.length === 0 ? (
+    <Empty
+      title="Belum Ada Transaksi"
+      description="Mulai catat pemasukan atau pengeluaran pertama di cabang Anda."
+    >
+      <Button variant="primary" size="sm" data-open-dialog="dialog-add-tx">
+        + Catat Transaksi Pertama
+      </Button>
+    </Empty>
+  ) : (
+    <Table striped>
+      <tr slot="head">
+        <th>Tanggal</th>
+        <th>Cabang & Kategori</th>
+        <th>Keterangan & Tags</th>
+        <th>Dicatat Oleh</th>
+        <th class="text-right">Nominal</th>
+      </tr>
+
+      <Fragment slot="body">
+        {txRows.results.map((tx) => {
+          let parsedTags: Record<string, string> = {};
+          if (tx.tags) {
+            try {
+              parsedTags = JSON.parse(tx.tags);
+            } catch {}
+          }
+
+          return (
+            <tr>
+              <td class="whitespace-nowrap text-xs text-muted">
+                {formatDate(tx.transaction_date)}
+              </td>
+
+              <td>
+                <p class="font-medium text-ink">{tx.branch_name}</p>
+                {tx.category_name && (
+                  <p class="text-xs text-muted mt-0.5">{tx.category_name}</p>
+                )}
+              </td>
+
+              <td>
+                <p class="text-ink">{tx.description || '-'}</p>
+                {Object.keys(parsedTags).length > 0 && (
+                  <div class="flex flex-wrap gap-1 mt-1">
+                    {Object.entries(parsedTags).map(([k, v]) => (
+                      <Badge tone="subtle" class="text-[10px] py-0">
+                        {k}: {v}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </td>
+
+              <td class="text-xs text-muted">{tx.created_by_name}</td>
+
+              <td class="text-right whitespace-nowrap font-bold">
+                <span
+                  class:list={[
+                    tx.type === 'INCOME'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-600 dark:text-red-400',
+                  ]}
+                >
+                  {tx.type === 'INCOME' ? '+' : '-'}
+                  {formatCurrency(tx.amount, tenant.currency)}
+                </span>
+              </td>
+            </tr>
+          );
+        })}
+      </Fragment>
+    </Table>
+  )}
+
+  <Dialog
+    id="dialog-add-tx"
+    title="Catat Transaksi Baru"
+    subtitle="Isi detail arus kas masuk atau keluar pada cabang."
+    size="md"
+  >
+    <form method="POST" action={actions.createTransaction} class="space-y-4">
+      <input type="hidden" name="tenantId" value={tenant.id} />
+
+      <div class="grid sm:grid-cols-2 gap-4">
+        <Select
+          name="type"
+          label="Jenis Transaksi"
+          required
+          value="INCOME"
+          options={[
+            { label: 'Pemasukan (+)', value: 'INCOME' },
+            { label: 'Pengeluaran (-)', value: 'EXPENSE' },
+          ]}
+        />
+
+        <Select
+          name="branchId"
+          label="Cabang"
+          required
+          value={branchOptions[0]?.value}
+          options={branchOptions}
+        />
+      </div>
+
+      <div class="grid sm:grid-cols-2 gap-4">
+        <Input
+          name="amount"
+          type="number"
+          label="Nominal (Rp)"
+          placeholder="Contoh: 250000"
+          required
+        />
+
+        <div>
+          <label for="transactionDate" class="block text-sm font-medium text-ink mb-1.5">
+            Tanggal Transaksi
+          </label>
+          <input
+            id="transactionDate"
+            name="transactionDate"
+            type="date"
+            value={todayStr}
+            required
+            class="w-full h-9 rounded-lg border border-border bg-bg px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/50"
+          />
+        </div>
+      </div>
+
+      <Select
+        name="categoryId"
+        label="Kategori"
+        placeholder="Pilih kategori (opsional)..."
+        options={categoryOptions}
+      />
+
+      <Input
+        name="description"
+        label="Keterangan"
+        placeholder="Contoh: Penjualan shift pagi / Beli kopi bubuk"
+      />
+
+      <div class="grid sm:grid-cols-2 gap-4 pt-1 border-t border-border">
+        <Input
+          name="paymentMethod"
+          label="Metode Bayar (Tag)"
+          placeholder="Tunai / QRIS / Transfer"
+        />
+        <Input
+          name="referenceNote"
+          label="No. Nota / Referensi (Tag)"
+          placeholder="INV-001"
+        />
+      </div>
+
+      <div class="pt-3 border-t border-border flex justify-end gap-2">
+        <Button variant="secondary" size="sm" data-close-dialog>
+          Batal
+        </Button>
+        <Button variant="primary" size="sm" type="submit">
+          Simpan Transaksi
+        </Button>
+      </div>
+    </form>
+  </Dialog>
+</AppLayout>
+
+<script is:inline>
+  document.addEventListener('click', (e) => {
+    const openBtn = e.target.closest?.('[data-open-dialog]');
+    if (openBtn) {
+      document.getElementById(openBtn.dataset.openDialog)?.showModal();
+      return;
+    }
+
+    const closeBtn = e.target.closest?.('[data-close-dialog]');
+    if (closeBtn) {
+      closeBtn.closest('dialog')?.close();
+    }
+  });
+</script>

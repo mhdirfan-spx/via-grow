@@ -1,0 +1,94 @@
+---
+import { actions } from 'astro:actions';
+import { Badge, Button, Card, Table } from '@asvia/ui-astro';
+import { formatCurrency, formatDate } from '../../lib/format';
+
+export interface DistributionItem {
+  id: string;
+  memberName: string;
+  asRole: string;
+  percentage: number;
+  amount: number;
+  isPaid: boolean;
+}
+
+export interface DistributionRecord {
+  id: string;
+  periodStart: string;
+  periodEnd: string;
+  netProfit: number;
+  retainedEarnings: number;
+  distributableProfit: number;
+  branchName: string | null;
+  items: DistributionItem[];
+}
+
+interface Props {
+  tenantId: string;
+  currency: string;
+  isOwner: boolean;
+  dist: DistributionRecord;
+}
+
+const { tenantId, currency, isOwner, dist } = Astro.props;
+---
+
+<Card padding="none">
+  <div slot="header" class="flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2">
+        <h2 class="font-bold text-base text-ink">
+          Periode {formatDate(dist.periodStart)} — {formatDate(dist.periodEnd)}
+        </h2>
+        <Badge tone="neutral">{dist.branchName || 'Seluruh Bisnis'}</Badge>
+      </div>
+      <p class="text-xs text-muted mt-1">
+        Laba Bersih: <strong class="text-ink">{formatCurrency(dist.netProfit, currency)}</strong>
+        {dist.retainedEarnings > 0 && (
+          <> • Kas Ditahan: <strong class="text-ink">{formatCurrency(dist.retainedEarnings, currency)}</strong></>
+        )}
+        {' '}• Dibagikan: <strong class="text-accent">{formatCurrency(dist.distributableProfit, currency)}</strong>
+      </p>
+    </div>
+  </div>
+
+  <Table class="border-0 rounded-none">
+    <tr slot="head">
+      <th>Penerima</th>
+      <th>Kapasitas Peran</th>
+      <th>Porsi</th>
+      <th>Nominal Diterima</th>
+      <th class="text-right">Status Pembayaran</th>
+    </tr>
+
+    <Fragment slot="body">
+      {dist.items.map((item) => (
+        <tr>
+          <td class="font-semibold text-ink">{item.memberName}</td>
+          <td>
+            <Badge tone="subtle">{item.asRole}</Badge>
+          </td>
+          <td class="text-sm font-medium text-muted">{item.percentage}%</td>
+          <td class="font-bold text-ink">
+            {formatCurrency(item.amount, currency)}
+          </td>
+          <td class="text-right">
+            {item.isPaid ? (
+              <Badge tone="accent">Sudah Ditransfer</Badge>
+            ) : isOwner ? (
+              <form method="POST" action={actions.markDistributionItemPaid} class="inline">
+                <input type="hidden" name="tenantId" value={tenantId} />
+                <input type="hidden" name="itemId" value={item.id} />
+                <Button variant="secondary" size="sm" type="submit">
+                  Tandai Sudah Transfer
+                </Button>
+              </form>
+            ) : (
+              <Badge tone="subtle">Menunggu Transfer</Badge>
+            )}
+          </td>
+        </tr>
+      ))}
+    </Fragment>
+  </Table>
+</Card>

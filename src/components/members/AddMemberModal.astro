@@ -1,0 +1,66 @@
+---
+import { actions } from 'astro:actions';
+import { Button, Checkbox, Dialog, Input } from '@asvia/ui-astro';
+
+interface Props {
+  tenantId: string;
+}
+
+const { tenantId } = Astro.props;
+const roleOptions = [
+  { value: 'INVESTOR', label: 'Investor', desc: 'Memantau modal & menerima bagi hasil' },
+  { value: 'OPERATOR', label: 'Operator', desc: 'Mencatat transaksi harian di cabang' },
+  { value: 'OWNER', label: 'Co-Owner', desc: 'Akses penuh pengelolaan bisnis' },
+] as const;
+---
+
+<Dialog
+  id="modal-add-member"
+  title="Tambah Anggota Baru"
+  subtitle="Profil bisa langsung dicatat dan diklaim nanti menggunakan kode undangan."
+  size="md"
+>
+  <form method="POST" action={actions.createUnclaimedMember} class="space-y-4">
+    <input type="hidden" name="tenantId" value={tenantId} />
+
+    <Input
+      id="displayName"
+      name="displayName"
+      label="Nama Tampilan"
+      placeholder="Contoh: Pak Budi"
+      required
+    />
+
+    <Input
+      id="contactHint"
+      name="contactHint"
+      label="Catatan Kontak (Opsional)"
+      placeholder="No. WhatsApp atau Email referensi"
+    />
+
+    <div>
+      <p class="block text-sm font-medium text-ink mb-2">Peran di Bisnis Ini (Bisa lebih dari satu)</p>
+      <div class="space-y-2">
+        {roleOptions.map((item) => (
+          <div class="p-2.5 rounded-xl border border-border bg-bg/50">
+            <Checkbox
+              name="roles"
+              value={item.value}
+              label={item.label}
+              description={item.desc}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div class="pt-3 border-t border-border flex justify-end gap-2">
+      <Button variant="secondary" size="sm" data-close-modal>
+        Batal
+      </Button>
+      <Button variant="primary" size="sm" type="submit">
+        Simpan & Buat Kode
+      </Button>
+    </div>
+  </form>
+</Dialog>

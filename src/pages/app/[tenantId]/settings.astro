@@ -1,0 +1,183 @@
+---
+import { actions } from 'astro:actions';
+import { env } from 'cloudflare:workers';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Input,
+  Select,
+  Table,
+} from '@asvia/ui-astro';
+import AppLayout from '../../../layouts/AppLayout.astro';
+
+const { tenantId } = Astro.params;
+const member = Astro.locals.tenantMember!;
+const db = env.DB;
+
+if (!member.roles.includes('OWNER')) {
+  return Astro.redirect(`/app/${tenantId}`);
+}
+
+const tenant = await db
+  .prepare(`SELECT id, name, currency, profit_sharing_mode FROM tenants WHERE id = ?1`)
+  .bind(tenantId)
+  .first<{
+    id: string;
+    name: string;
+    currency: string;
+    profit_sharing_mode: 'TENANT_WIDE' | 'PER_BRANCH';
+  }>();
+
+if (!tenant) {
+  return Astro.redirect('/app');
+}
+
+const updateResult = Astro.getActionResult(actions.updateTenantSettings);
+const catCreateResult = Astro.getActionResult(actions.createTransactionCategory);
+const catDeleteResult = Astro.getActionResult(actions.deleteTransactionCategory);
+
+const categoriesResult = await db
+  .prepare(
+    `SELECT id, name, type
+     FROM transaction_categories
+     WHERE tenant_id = ?1
+     ORDER BY type ASC, name ASC`
+  )
+  .bind(tenantId)
+  .all<{ id: string; name: string; type: 'INCOME' | 'EXPENSE' }>();
+---
+
+<AppLayout
+  title="Pengaturan Bisnis"
+  tenantName={tenant.name}
+  tenantId={tenant.id}
+  roles={member.roles}
+>
+  <div class="mb-6">
+    <h1 class="text-2xl font-bold tracking-tight">Pengaturan Bisnis</h1>
+    <p class="text-sm text-muted mt-1">
+      Sesuaikan profil bisnis, mode pembagian hasil, dan pos kategori pencatatan transaksi.
+    </p>
+  </div>
+
+  {(updateResult?.error || catCreateResult?.error || catDeleteResult?.error) && (
+    <Alert tone="danger" title="Terjadi Kesalahan" class="mb-6">
+      {updateResult?.error?.message || catCreateResult?.error?.message || catDeleteResult?.error?.message}
+    </Alert>
+  )}
+
+  {(updateResult?.data || catCreateResult?.data || catDeleteResult?.data) && (
+    <Alert tone="success" title="Perubahan Disimpan" dismissible class="mb-6">
+      Pengaturan bisnis telah berhasil diperbarui.
+    </Alert>
+  )}
+
+  <div class="grid lg:grid-cols-12 gap-6 items-start">
+    {/* Kolom Kiri: Profil & Mode Bagi Hasil */}
+    <Card
+      title="Profil & Skema Tutup Buku"
+      description="Atur nama bisnis dan cakupan penghitungan laba saat tutup buku."
+      padding="md"
+      class="lg:col-span-5"
+    >
+      <form method="POST" action={actions.updateTenantSettings} class="space-y-4">
+        <input type="hidden" name="tenantId" value={tenant.id} />
+
+        <Input
+          name="name"
+          label="Nama Bisnis"
+          value={tenant.name}
+          required
+        />
+
+        <Select
+          name="profitSharingMode"
+          label="Mode Bagi Hasil"
+          value={tenant.profit_sharing_mode}
+          options={[
+            { label: 'Gabungan Seluruh Bisnis (Tenant-Wide)', value: 'TENANT_WIDE' },
+            { label: 'Terpisah Per Cabang (Per-Branch)', value: 'PER_BRANCH' },
+          ]}
+          hint="Pilih 'Per Cabang' jika tiap outlet memiliki investor dan porsi profit masing-masing."
+        />
+
+        <div class="pt-2">
+          <Button variant="primary" size="sm" type="submit" fullWidth>
+            Simpan Pengaturan
+          </Button>
+        </div>
+      </form>
+    </Card>
+
+    {/* Kolom Kanan: Kategori Transaksi Kustom */}
+    <Card
+      title="Kategori Transaksi Kustom"
+      description="Tambahkan pos pemasukan dan pengeluaran sesuai kebutuhan operasional bisnis Anda."
+      padding="md"
+      class="lg:col-span-7"
+    >
+      <form method="POST" action={actions.createTransactionCategory} class="grid sm:grid-cols-12 gap-3 mb-5">
+        <input type="hidden" name="tenantId" value={tenant.id} />
+
+        <div class="sm:col-span-5">
+          <Select
+            name="type"
+            value="EXPENSE"
+            options={[
+              { label: 'Pemasukan (+)', value: 'INCOME' },
+              { label: 'Pengeluaran (-)', value: 'EXPENSE' },
+            ]}
+          />
+        </div>
+
+        <div class="sm:col-span-5">
+          <Input
+            name="name"
+            placeholder="Nama kategori baru..."
+            required
+          />
+        </div>
+
+        <div class="sm:col-span-2">
+          <Button variant="primary" size="md" type="submit" fullWidth>
+            Tambah
+          </Button>
+        </div>
+      </form>
+
+      <Table compact>
+        <tr slot="head">
+          <th>Jenis</th>
+          <th>Nama Kategori</th>
+          <th class="text-right">Aksi</th>
+        </tr>
+
+        <Fragment slot="body">
+          {categoriesResult.results.map((cat) => (
+            <tr>
+              <td>
+                {cat.type === 'INCOME' ? (
+                  <Badge tone="accent">Pemasukan</Badge>
+                ) : (
+                  <Badge tone="neutral">Pengeluaran</Badge>
+                )}
+              </td>
+              <td class="font-medium text-ink">{cat.name}</td>
+              <td class="text-right">
+                <form method="POST" action={actions.deleteTransactionCategory} class="inline">
+                  <input type="hidden" name="tenantId" value={tenant.id} />
+                  <input type="hidden" name="categoryId" value={cat.id} />
+                  <Button variant="ghost" size="sm" type="submit">
+                    Hapus
+                  </Button>
+                </form>
+              </td>
+            </tr>
+          ))}
+        </Fragment>
+      </Table>
+    </Card>
+  </div>
+</AppLayout>

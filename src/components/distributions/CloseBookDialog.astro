@@ -1,0 +1,84 @@
+---
+import { actions } from 'astro:actions';
+import { Button, Dialog, Input, Select } from '@asvia/ui-astro';
+import type { SelectOption } from '@asvia/ui-astro';
+
+interface Props {
+  tenantId: string;
+  branchOptions: SelectOption[];
+  isPerBranch: boolean;
+  firstDayStr: string;
+  todayStr: string;
+}
+
+const { tenantId, branchOptions, isPerBranch, firstDayStr, todayStr } = Astro.props;
+---
+
+<Dialog
+  id="dialog-close-book"
+  title="Eksekusi Tutup Buku"
+  subtitle="Sistem akan menghitung laba bersih pada periode ini lalu membaginya sesuai skema aktif."
+  size="md"
+>
+  <form method="POST" action={actions.createProfitDistribution} class="space-y-4">
+    <input type="hidden" name="tenantId" value={tenantId} />
+
+    <Select
+      name="branchId"
+      label="Lingkup Tutup Buku"
+      value={isPerBranch && branchOptions[0] ? branchOptions[0].value : ''}
+      options={
+        isPerBranch
+          ? branchOptions
+          : [{ label: 'Seluruh Bisnis (Gabungan)', value: '' }]
+      }
+    />
+
+    <div class="grid sm:grid-cols-2 gap-4">
+      <div>
+        <label for="periodStart" class="block text-sm font-medium text-ink mb-1.5">
+          Tanggal Mulai
+        </label>
+        <input
+          id="periodStart"
+          name="periodStart"
+          type="date"
+          value={firstDayStr}
+          required
+          class="w-full h-9 rounded-lg border border-border bg-bg px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/50"
+        />
+      </div>
+
+      <div>
+        <label for="periodEnd" class="block text-sm font-medium text-ink mb-1.5">
+          Tanggal Akhir
+        </label>
+        <input
+          id="periodEnd"
+          name="periodEnd"
+          type="date"
+          value={todayStr}
+          required
+          class="w-full h-9 rounded-lg border border-border bg-bg px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/50"
+        />
+      </div>
+    </div>
+
+    <Input
+      name="retainedEarnings"
+      type="number"
+      label="Kas Ditahan / Cadangan Usaha (Rp)"
+      value={0}
+      hint="Opsional: nominal laba yang disisihkan ke kas bisnis sebelum dibagi."
+    />
+
+    <div class="pt-3 border-t border-border flex justify-end gap-2">
+      <Button variant="secondary" size="sm" data-close-dialog>
+        Batal
+      </Button>
+      <Button variant="primary" size="sm" type="submit">
+        Hitung & Simpan Tutup Buku
+      </Button>
+    </div>
+  </form>
+</Dialog>

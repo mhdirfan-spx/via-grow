@@ -1,0 +1,40 @@
+---
+import "@asvia/ui-astro/styles/tokens.css";
+import "../styles/tokens.css";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const {
+  title,
+  description = 'Kelola pencatatan bisnis, cabang, operator, dan pembagian hasil investor secara transparan.',
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content={description} />
+    <title>{title}</title>
+
+    <script is:inline>
+      (() => {
+        try {
+          const saved = localStorage.getItem('ui-astro-theme');
+          const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+          const mode = saved === 'dark' || saved === 'light' ? saved : prefersDark ? 'dark' : 'light';
+          document.documentElement.classList.toggle('dark', mode === 'dark');
+          document.documentElement.dataset.theme = mode;
+          document.documentElement.style.colorScheme = mode;
+        } catch {}
+      })();
+    </script>
+  </head>
+  <body class="min-h-screen bg-bg text-ink antialiased">
+    <slot />
+  </body>
+</html>

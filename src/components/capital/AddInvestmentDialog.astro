@@ -1,0 +1,82 @@
+---
+import { actions } from 'astro:actions';
+import { Button, Dialog, Input, Select } from '@asvia/ui-astro';
+import type { SelectOption } from '@asvia/ui-astro';
+
+interface Props {
+  tenantId: string;
+  investorOptions: SelectOption[];
+  branchOptions: SelectOption[];
+  todayStr: string;
+}
+
+const { tenantId, investorOptions, branchOptions, todayStr } = Astro.props;
+---
+
+<Dialog
+  id="dialog-add-investment"
+  title="Catat Setoran Modal"
+  subtitle="Tambahkan modal investasi untuk seluruh bisnis maupun cabang tertentu."
+  size="md"
+>
+  <form method="POST" action={actions.addInvestment} class="space-y-4">
+    <input type="hidden" name="tenantId" value={tenantId} />
+
+    <Select
+      name="memberId"
+      label="Investor"
+      required
+      placeholder="Pilih anggota investor..."
+      options={investorOptions}
+    />
+
+    <Select
+      name="branchId"
+      label="Lingkup Investasi"
+      value=""
+      options={[
+        { label: 'Seluruh Bisnis (Global)', value: '' },
+        ...branchOptions,
+      ]}
+    />
+
+    <div class="grid sm:grid-cols-2 gap-4">
+      <Input
+        name="capitalAmount"
+        type="number"
+        label="Nominal Modal (Rp)"
+        placeholder="Contoh: 50000000"
+        required
+      />
+
+      <div>
+        <label for="investedAt" class="block text-sm font-medium text-ink mb-1.5">
+          Tanggal Setor
+        </label>
+        <input
+          id="investedAt"
+          name="investedAt"
+          type="date"
+          value={todayStr}
+          required
+          class="w-full h-9 rounded-lg border border-border bg-bg px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/50"
+        />
+      </div>
+    </div>
+
+    <Input
+      name="note"
+      label="Catatan Akad / Termin (Opsional)"
+      placeholder="Contoh: Modal awal termin 1"
+    />
+
+    <div class="pt-3 border-t border-border flex justify-end gap-2">
+      <Button variant="secondary" size="sm" data-close-dialog>
+        Batal
+      </Button>
+      <Button variant="primary" size="sm" type="submit">
+        Simpan Modal
+      </Button>
+    </div>
+  </form>
+</Dialog>
