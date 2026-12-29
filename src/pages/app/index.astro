@@ -1,213 +1,196 @@
 ---
-import { actions } from 'astro:actions';
 import { env } from 'cloudflare:workers';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  Dialog,
-  Empty,
-  Input,
-} from '@asvia/ui-astro';
 import AppLayout from '../../layouts/AppLayout.astro';
-import type { MemberRole } from '../../env';
+import {
+  getUserBusinesses,
+  createBusinessWithDefaults,
+  updateBusinessName,
+  deleteBusiness,
+} from '../../db/businesses';
+import {
+  setActiveBusiness,
+  clearActiveBusiness,
+  resolveActiveBusinessId,
+} from '../../db/active-business';
 
-const user = Astro.locals.user!;
 const db = env.DB;
+const kv = env.KV;
+const user = Astro.locals.user;
 
-// Tangani hasil submit dari kedua dialog
-const createResult = Astro.getActionResult(actions.createTenant);
-if (createResult && !createResult.error) {
-  return Astro.redirect(`/app/${createResult.data.tenantId}`);
+if (Astro.request.method === 'POST') {
+  const formData = await Astro.request.formData();
+  const intent = String(formData.get('_intent') ?? '');
+
+  if (intent === 'select') {
+    const businessId = String(formData.get('business_id') ?? '');
+    const redirectTo = String(formData.get('redirect_to') ?? '/app/manage');
+    if (businessId) {
+      await setActiveBusiness(kv, Astro.cookies, user.id, businessId);
+      return Astro.redirect(redirectTo.startsWith('/app') ? redirectTo : '/app/manage');
+    }
+  } else if (intent === 'create') {
+    const name = String(formData.get('name') ?? '').trim();
+    const currency = String(formData.get('currency') ?? 'IDR');
+    if (name) {
+      const newId = await createBusinessWithDefaults(db, {
+        ownerUserId: user.id,
+        ownerName: user.name,
+        name,
+        currency,
+      });
+      await setActiveBusiness(kv, Astro.cookies, user.id, newId);
+      return Astro.redirect('/app/manage');
+    }
+  } else if (intent === 'update') {
+    const id = String(formData.get('id') ?? '');
+    const name = String(formData.get('name') ?? '').trim();
+    if (id && name) {
+      await updateBusinessName(db, { id, ownerUserId: user.id, name });
+    }
+  } else if (intent === 'delete') {
+    const id = String(formData.get('id') ?? '');
+    if (id) {
+      await deleteBusiness(db, { id, ownerUserId: user.id });
+      const currentActive = await resolveActiveBusinessId(kv, Astro.cookies, user.id);
+      if (currentActive === id) {
+        await clearActiveBusiness(kv, Astro.cookies, user.id);
+      }
+    }
+  }
+
+  return Astro.redirect('/app');
 }
 
-const claimResult = Astro.getActionResult(actions.claimMember);
-if (claimResult && !claimResult.error) {
-  return Astro.redirect(`/app/${claimResult.data.tenantId}`);
-}
-
-// Ambil semua bisnis yang diikuti user beserta peran-perannya
-const rows = await db
-  .prepare(
-    `SELECT
-       t.id AS tenant_id,
-       t.name AS tenant_name,
-       t.currency,
-       tm.id AS member_id,
-       tm.display_name,
-       GROUP_CONCAT(tmr.role) AS roles_csv
-     FROM tenant_members tm
-     JOIN tenants t ON t.id = tm.tenant_id
-     LEFT JOIN tenant_member_roles tmr ON tmr.tenant_member_id = tm.id
-     WHERE tm.user_id = ?1 AND tm.status = 'CLAIMED'
-     GROUP BY t.id, tm.id
-     ORDER BY t.created_at DESC`
-  )
-  .bind(user.id)
-  .all<{
-    tenant_id: string;
-    tenant_name: string;
-    currency: string;
-    member_id: string;
-    display_name: string;
-    roles_csv: string | null;
-  }>();
-
-const tenants = rows.results.map((row) => ({
-  id: row.tenant_id,
-  name: row.tenant_name,
-  displayName: row.display_name,
-  roles: (row.roles_csv ? row.roles_csv.split(',') : []) as MemberRole[],
-}));
+const businesses = await getUserBusinesses(db, user.id);
+const editId = Astro.url.searchParams.get('edit');
 ---
 
-<AppLayout title="Ruang Kerja Bisnis">
-  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Ruang Kerja Bisnis</h1>
-      <p class="text-sm text-muted mt-1">
-        Pilih bisnis untuk mulai mencatat transaksi, memantau modal, atau mengatur cabang.
-      </p>
+<AppLayout title="Daftar Bisnis">
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-1">
+      <form method="POST" class="rounded-xl bg-white p-5 border border-slate-200 space-y-4">
+        <input type="hidden" name="_intent" value="create" />
+        <h2 class="text-sm font-bold text-slate-900">Buat Bisnis Baru</h2>
+
+        <div>
+          <label for="biz-name" class="block text-xs font-medium text-slate-700 mb-1">
+            Nama Bisnis
+          </label>
+          <input
+            id="biz-name"
+            name="name"
+            type="text"
+            required
+            placeholder="Contoh: Kopi Senja"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label for="biz-currency" class="block text-xs font-medium text-slate-700 mb-1">
+            Mata Uang
+          </label>
+          <select
+            id="biz-currency"
+            name="currency"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:border-emerald-600 focus:outline-none"
+          >
+            <option value="IDR" selected>IDR (Rupiah)</option>
+            <option value="USD">USD (Dollar)</option>
+          </select>
+        </div>
+
+        <button
+          type="submit"
+          class="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors"
+        >
+          + Simpan & Buka Bisnis
+        </button>
+      </form>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2.5">
-      <Button variant="secondary" data-open-dialog="dialog-claim">
-        Klaim Undangan
-      </Button>
-      <Button variant="primary" data-open-dialog="dialog-create">
-        + Buat Bisnis
-      </Button>
+    <div class="lg:col-span-2 space-y-3">
+      {businesses.length === 0 ? (
+        <div class="rounded-xl bg-white p-8 border border-dashed border-slate-300 text-center">
+          <p class="text-sm font-medium text-slate-700">Belum ada bisnis terdaftar.</p>
+          <p class="text-xs text-slate-500 mt-1">Buat bisnis pertamamu lewat form di samping.</p>
+        </div>
+      ) : (
+        businesses.map((biz) => (
+          <div class="rounded-xl bg-white p-4 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            {editId === biz.id ? (
+              <form method="POST" class="flex-1 flex items-center gap-2">
+                <input type="hidden" name="_intent" value="update" />
+                <input type="hidden" name="id" value={biz.id} />
+                <input
+                  type="text"
+                  name="name"
+                  value={biz.name}
+                  required
+                  autofocus
+                  class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-emerald-600 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  Simpan
+                </button>
+                <a
+                  href="/app"
+                  class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  Batal
+                </a>
+              </form>
+            ) : (
+              <>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h3 class="font-bold text-slate-900">{biz.name}</h3>
+                    <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                      {biz.currency}
+                    </span>
+                  </div>
+                  <p class="text-xs text-slate-400 mt-0.5">ID: {biz.id.slice(0, 8)}...</p>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <form method="POST">
+                    <input type="hidden" name="_intent" value="select" />
+                    <input type="hidden" name="business_id" value={biz.id} />
+                    <button
+                      type="submit"
+                      class="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      Buka →
+                    </button>
+                  </form>
+                  <a
+                    href={`/app?edit=${biz.id}`}
+                    class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    Edit
+                  </a>
+                  <form
+                    method="POST"
+                    onsubmit="return confirm('Hapus bisnis ini beserta seluruh data transaksinya?')"
+                  >
+                    <input type="hidden" name="_intent" value="delete" />
+                    <input type="hidden" name="id" value={biz.id} />
+                    <button
+                      type="submit"
+                      class="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                    >
+                      Hapus
+                    </button>
+                  </form>
+                </div>
+              </>
+            )}
+          </div>
+        ))
+      )}
     </div>
   </div>
-
-  {/* Notifikasi Error dari Action */}
-  {(createResult?.error || claimResult?.error) && (
-    <Alert tone="danger" title="Terjadi Kesalahan" class="mb-6">
-      {createResult?.error?.message || claimResult?.error?.message}
-    </Alert>
-  )}
-
-  {/* Daftar Bisnis (Tenant Cards) */}
-  {tenants.length === 0 ? (
-    <Empty
-      title="Belum Ada Bisnis Terhubung"
-      description="Buat bisnis baru untuk memulai pembukuan Anda sendiri, atau masukkan kode undangan jika Anda bergabung sebagai investor maupun operator."
-    >
-      <div class="flex flex-wrap items-center justify-center gap-3">
-        <Button variant="secondary" size="sm" data-open-dialog="dialog-claim">
-          Masukkan Kode Klaim
-        </Button>
-        <Button variant="primary" size="sm" data-open-dialog="dialog-create">
-          + Buat Bisnis Pertama
-        </Button>
-      </div>
-    </Empty>
-  ) : (
-    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-      {tenants.map((tenant) => (
-        <Card href={`/app/${tenant.id}`} hoverable padding="md">
-          <div class="flex items-start justify-between gap-3">
-            <div class="w-10 h-10 rounded-xl bg-accent/15 text-accent flex items-center justify-center font-bold text-base shrink-0">
-              {tenant.name.charAt(0).toUpperCase()}
-            </div>
-            <span class="text-xs text-muted group-hover/card:text-accent transition-colors">
-              Buka &rarr;
-            </span>
-          </div>
-
-          <h2 class="font-bold text-base mt-4 truncate text-ink group-hover/card:text-accent transition-colors">
-            {tenant.name}
-          </h2>
-          <p class="text-xs text-muted mt-0.5 truncate">
-            Tercatat sebagai: {tenant.displayName}
-          </p>
-
-          <div slot="footer" class="flex flex-wrap gap-1.5">
-            {tenant.roles.map((role) => (
-              <Badge tone="neutral">{role}</Badge>
-            ))}
-          </div>
-        </Card>
-      ))}
-    </div>
-  )}
-
-  {/* DIALOG 1: Buat Bisnis Baru */}
-  <Dialog
-    id="dialog-create"
-    title="Buat Bisnis Baru"
-    subtitle="Cabang pertama dan kategori pencatatan standar akan langsung disiapkan otomatis."
-    size="sm"
-  >
-    <form method="POST" action={actions.createTenant} class="space-y-4">
-      <Input
-        id="name"
-        name="name"
-        label="Nama Bisnis"
-        placeholder="Contoh: Kopi Maju Jaya"
-        required
-      />
-
-      <Input
-        id="initialBranchName"
-        name="initialBranchName"
-        label="Nama Cabang Pertama"
-        value="Pusat"
-        required
-      />
-
-      <div class="pt-3 border-t border-border flex justify-end gap-2">
-        <Button variant="secondary" size="sm" data-close-dialog>
-          Batal
-        </Button>
-        <Button variant="primary" size="sm" type="submit">
-          Buat Bisnis
-        </Button>
-      </div>
-    </form>
-  </Dialog>
-
-  {/* DIALOG 2: Klaim Undangan */}
-  <Dialog
-    id="dialog-claim"
-    title="Klaim Profil Undangan"
-    subtitle="Masukkan kode klaim dari pemilik bisnis untuk menautkan profil investor atau operator ke akun Anda."
-    size="sm"
-  >
-    <form method="POST" action={actions.claimMember} class="space-y-4">
-      <Input
-        id="claimCode"
-        name="claimCode"
-        label="Kode Undangan"
-        placeholder="Contoh: VG-892X"
-        inputClass="uppercase tracking-wider font-mono"
-        required
-      />
-
-      <div class="pt-3 border-t border-border flex justify-end gap-2">
-        <Button variant="secondary" size="sm" data-close-dialog>
-          Batal
-        </Button>
-        <Button variant="primary" size="sm" type="submit">
-          Klaim Sekarang
-        </Button>
-      </div>
-    </form>
-  </Dialog>
 </AppLayout>
-
-<script is:inline>
-  document.addEventListener('click', (e) => {
-    const openBtn = e.target.closest?.('[data-open-dialog]');
-    if (openBtn) {
-      document.getElementById(openBtn.dataset.openDialog)?.showModal();
-      return;
-    }
-
-    const closeBtn = e.target.closest?.('[data-close-dialog]');
-    if (closeBtn) {
-      closeBtn.closest('dialog')?.close();
-    }
-  });
-</script>

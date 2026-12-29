@@ -1,0 +1,107 @@
+---
+import { env } from 'cloudflare:workers';
+import AppLayout from '../../../layouts/AppLayout.astro';
+import InvestorSummaryCards from '../../../components/investments/InvestorSummaryCards.astro';
+import InvestmentForm from '../../../components/investments/InvestmentForm.astro';
+import InvestmentHistory from '../../../components/investments/InvestmentHistory.astro';
+import { getUserBusinesses } from '../../../db/businesses';
+import { resolveActiveBusinessId, clearActiveBusiness } from '../../../db/active-business';
+import {
+  getBusinessContext,
+  getFilteredTransactions,
+  createTransaction,
+  deleteTransaction,
+} from '../../../db/transactions';
+import { getBusinessMembersWithCapital } from '../../../db/management';
+
+const db = env.DB;
+const kv = env.KV;
+const user = Astro.locals.user;
+
+const businessId = await resolveActiveBusinessId(kv, Astro.cookies, user.id);
+if (!businessId) return Astro.redirect('/app');
+
+const ctx = await getBusinessContext(db, businessId, user.id);
+if (!ctx) {
+  await clearActiveBusiness(kv, Astro.cookies, user.id);
+  return Astro.redirect('/app');
+}
+
+if (!ctx.features.enable_investors) {
+  return Astro.redirect('/app/manage/settings');
+}
+
+if (Astro.request.method === 'POST') {
+  const formData = await Astro.request.formData();
+  const intent = String(formData.get('_intent') ?? '');
+
+  if (intent === 'create_investment') {
+    const type = formData.get('type') === 'CAPITAL_OUT' ? 'CAPITAL_OUT' : 'CAPITAL_IN';
+    const amount = Number(formData.get('amount') ?? 0);
+    const memberId = String(formData.get('member_id') ?? '');
+    const branchId = String(formData.get('branch_id') ?? ctx.branches[0]?.id ?? '');
+    const transactionDate = String(formData.get('transaction_date') ?? new Date().toISOString().slice(0, 10));
+    const description = String(formData.get('description') ?? '').trim() || null;
+
+    if (amount > 0 && memberId && branchId) {
+      await createTransaction(db, {
+        businessId,
+        branchId,
+        categoryId: null,
+        memberId,
+        type,
+        amount,
+        transactionDate,
+        description,
+      });
+    }
+  } else if (intent === 'delete_tx') {
+    const txId = String(formData.get('tx_id') ?? '');
+    if (txId) {
+      await deleteTransaction(db, { id: txId, businessId });
+    }
+  }
+
+  return Astro.redirect('/app/manage/investments');
+}
+
+const [allMembers, capInRes, capOutRes, allBusinesses] = await Promise.all([
+  getBusinessMembersWithCapital(db, businessId),
+  getFilteredTransactions(db, { businessId, type: 'CAPITAL_IN' }),
+  getFilteredTransactions(db, { businessId, type: 'CAPITAL_OUT' }),
+  getUserBusinesses(db, user.id),
+]);
+
+const investorList = allMembers.filter((m) => m.role === 'INVESTOR');
+const investmentHistory = [...capInRes.transactions, ...capOutRes.transactions].sort((a, b) =>
+  b.transaction_date.localeCompare(a.transaction_date)
+);
+---
+
+<AppLayout
+  title="Modal & Investment"
+  activeBusiness={ctx.business}
+  businesses={allBusinesses}
+  features={ctx.features}
+>
+  <InvestorSummaryCards currency={ctx.business.currency} investors={investorList} />
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-1">
+      <InvestmentForm
+        currency={ctx.business.currency}
+        showBranches={ctx.features.enable_branches}
+        branches={ctx.branches}
+        investors={ctx.investors}
+      />
+    </div>
+
+    <div class="lg:col-span-2">
+      <InvestmentHistory
+        currency={ctx.business.currency}
+        showBranches={ctx.features.enable_branches}
+        transactions={investmentHistory}
+      />
+    </div>
+  </div>
+</AppLayout>

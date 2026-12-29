@@ -1,0 +1,101 @@
+---
+import { env } from 'cloudflare:workers';
+import AppLayout from '../../../layouts/AppLayout.astro';
+import SummaryCards from '../../../components/ledger/SummaryCards.astro';
+import TransactionForm from '../../../components/ledger/TransactionForm.astro';
+import TransactionList from '../../../components/ledger/TransactionList.astro';
+import { getUserBusinesses } from '../../../db/businesses';
+import {
+  resolveActiveBusinessId,
+  clearActiveBusiness,
+} from '../../../db/active-business';
+import {
+  getBusinessContext,
+  getBusinessLedger,
+  createTransaction,
+  deleteTransaction,
+  type TransactionType,
+} from '../../../db/transactions';
+
+const db = env.DB;
+const kv = env.KV;
+const user = Astro.locals.user;
+
+const businessId = await resolveActiveBusinessId(kv, Astro.cookies, user.id);
+if (!businessId) return Astro.redirect('/app');
+
+const ctx = await getBusinessContext(db, businessId, user.id);
+if (!ctx) {
+  await clearActiveBusiness(kv, Astro.cookies, user.id);
+  return Astro.redirect('/app');
+}
+
+if (Astro.request.method === 'POST') {
+  const formData = await Astro.request.formData();
+  const intent = String(formData.get('_intent') ?? '');
+
+  if (intent === 'create_tx') {
+    const type = String(formData.get('type') ?? 'INCOME') as TransactionType;
+    const amount = Number(formData.get('amount') ?? 0);
+    const branchId = String(formData.get('branch_id') ?? '');
+    const categoryId = String(formData.get('category_id') ?? '') || null;
+    const memberId = String(formData.get('member_id') ?? '') || null;
+    const transactionDate = String(formData.get('transaction_date') ?? new Date().toISOString().slice(0, 10));
+    const description = String(formData.get('description') ?? '').trim() || null;
+
+    if (amount > 0 && branchId) {
+      await createTransaction(db, {
+        businessId,
+        branchId,
+        categoryId,
+        memberId,
+        type,
+        amount,
+        transactionDate,
+        description,
+      });
+    }
+  } else if (intent === 'delete_tx') {
+    const txId = String(formData.get('tx_id') ?? '');
+    if (txId) {
+      await deleteTransaction(db, { id: txId, businessId });
+    }
+  }
+
+  return Astro.redirect('/app/manage');
+}
+
+const [{ summary, transactions }, allBusinesses] = await Promise.all([
+  getBusinessLedger(db, businessId),
+  getUserBusinesses(db, user.id),
+]);
+---
+
+<AppLayout
+  title="Ringkasan & Catatan Kas"
+  activeBusiness={ctx.business}
+  businesses={allBusinesses}
+  features={ctx.features}
+>
+  <SummaryCards
+    currency={ctx.business.currency}
+    features={ctx.features}
+    summary={summary}
+  />
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-1">
+      <TransactionForm
+        currency={ctx.business.currency}
+        features={ctx.features}
+        branches={ctx.branches}
+        categories={ctx.categories}
+        members={ctx.members}
+      />
+    </div>
+
+    <div class="lg:col-span-2">
+      <TransactionList currency={ctx.business.currency} transactions={transactions} />
+    </div>
+  </div>
+</AppLayout>

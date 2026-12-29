@@ -1,0 +1,113 @@
+---
+import { env } from 'cloudflare:workers';
+import AppLayout from '../../../layouts/AppLayout.astro';
+import { getUserBusinesses } from '../../../db/businesses';
+import { resolveActiveBusinessId, clearActiveBusiness } from '../../../db/active-business';
+import { getBusinessContext } from '../../../db/transactions';
+import { getBusinessBranches, createBranch, toggleBranchActive } from '../../../db/management';
+
+const db = env.DB;
+const kv = env.KV;
+const user = Astro.locals.user;
+
+const businessId = await resolveActiveBusinessId(kv, Astro.cookies, user.id);
+if (!businessId) return Astro.redirect('/app');
+
+const ctx = await getBusinessContext(db, businessId, user.id);
+if (!ctx) {
+  await clearActiveBusiness(kv, Astro.cookies, user.id);
+  return Astro.redirect('/app');
+}
+
+if (!ctx.features.enable_branches) {
+  return Astro.redirect('/app/manage/settings');
+}
+
+if (Astro.request.method === 'POST') {
+  const formData = await Astro.request.formData();
+  const intent = String(formData.get('_intent') ?? '');
+
+  if (intent === 'create_branch') {
+    const name = String(formData.get('name') ?? '').trim();
+    if (name) {
+      await createBranch(db, { businessId, name });
+    }
+  } else if (intent === 'toggle_branch') {
+    const id = String(formData.get('id') ?? '');
+    const nextStatus = Number(formData.get('next_status') ?? 1);
+    if (id) {
+      await toggleBranchActive(db, { id, businessId, isActive: nextStatus });
+    }
+  }
+
+  return Astro.redirect('/app/manage/branches');
+}
+
+const [branches, allBusinesses] = await Promise.all([
+  getBusinessBranches(db, businessId),
+  getUserBusinesses(db, user.id),
+]);
+---
+
+<AppLayout title="Kelola Cabang" activeBusiness={ctx.business} businesses={allBusinesses} features={ctx.features}>
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <!-- Form Tambah Cabang -->
+    <div class="lg:col-span-1">
+      <form method="POST" class="rounded-xl bg-white p-5 border border-slate-200 space-y-4">
+        <input type="hidden" name="_intent" value="create_branch" />
+        <h2 class="text-sm font-bold text-slate-900">Tambah Cabang Baru</h2>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Nama Cabang / Outlet</label>
+          <input
+            name="name"
+            type="text"
+            required
+            placeholder="Contoh: Cabang Tangerang"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+          />
+        </div>
+
+        <button
+          type="submit"
+          class="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors"
+        >
+          + Simpan Cabang
+        </button>
+      </form>
+    </div>
+
+    <!-- Daftar Cabang -->
+    <div class="lg:col-span-2 space-y-3">
+      {branches.map((br) => (
+        <div class="rounded-xl bg-white p-4 border border-slate-200 flex items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="font-bold text-slate-900">{br.name}</h3>
+              <span
+                class:list={[
+                  'rounded px-2 py-0.5 text-[10px] font-semibold',
+                  br.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500',
+                ]}
+              >
+                {br.is_active ? 'Aktif' : 'Nonaktif'}
+              </span>
+            </div>
+          </div>
+
+          <form method="POST">
+            <input type="hidden" name="_intent" value="toggle_branch" />
+            <input type="hidden" name="id" value={br.id} />
+            <input type="hidden" name="next_status" value={br.is_active ? '0' : '1'} />
+            <button
+              type="submit"
+              class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              {br.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+            </button>
+          </form>
+        </div>
+      ))}
+    </div>
+  </div>
+</AppLayout>

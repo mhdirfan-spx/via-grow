@@ -1,0 +1,70 @@
+---
+import type { MemberPayoutItem } from '../../db/profit-sharing';
+
+interface Props {
+  currency: string;
+  totalIncome: number;
+  totalExpense: number;
+  netProfit: number;
+  payouts: MemberPayoutItem[];
+  periodLabel: string;
+}
+
+const { currency, totalIncome, totalExpense, netProfit, payouts, periodLabel } = Astro.props;
+
+const formatMoney = (val: number) =>
+  new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 0,
+  }).format(val);
+---
+
+<div class="rounded-xl bg-white p-5 border border-slate-200 space-y-5">
+  <div>
+    <h2 class="text-sm font-bold text-slate-900">Hasil Kalkulasi ({periodLabel})</h2>
+    <p class="text-xs text-slate-500 mt-0.5">
+      Perhitungan otomatis berdasarkan peran, saldo modal cabang, dan kontribusi transaksi.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200/80">
+    <div>
+      <p class="text-[11px] text-slate-500">Pemasukan</p>
+      <p class="text-sm font-bold text-emerald-600 mt-0.5">{formatMoney(totalIncome)}</p>
+    </div>
+    <div>
+      <p class="text-[11px] text-slate-500">Pengeluaran</p>
+      <p class="text-sm font-bold text-rose-600 mt-0.5">{formatMoney(totalExpense)}</p>
+    </div>
+    <div>
+      <p class="text-[11px] text-slate-500">Laba Bersih</p>
+      <p class:list={['text-sm font-bold mt-0.5', netProfit >= 0 ? 'text-slate-900' : 'text-rose-600']}>
+        {formatMoney(netProfit)}
+      </p>
+    </div>
+  </div>
+
+  {netProfit <= 0 ? (
+    <div class="rounded-lg border border-dashed border-slate-300 p-6 text-center">
+      <p class="text-xs font-medium text-slate-600">Belum ada laba bersih positif pada periode/cabang ini.</p>
+    </div>
+  ) : (
+    <div class="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+      {payouts.map((item) => (
+        <div class="p-3.5 flex items-center justify-between gap-4 bg-white">
+          <div>
+            <div class="flex items-center gap-2">
+              <p class="text-sm font-semibold text-slate-900">{item.display_name}</p>
+              <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                {item.role}
+              </span>
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5">{item.basis_label}</p>
+          </div>
+          <span class="text-sm font-bold text-emerald-700 shrink-0">{formatMoney(item.amount)}</span>
+        </div>
+      ))}
+    </div>
+  )}
+</div>

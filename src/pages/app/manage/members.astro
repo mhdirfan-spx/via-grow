@@ -1,0 +1,171 @@
+---
+import { env } from 'cloudflare:workers';
+import AppLayout from '../../../layouts/AppLayout.astro';
+import { getUserBusinesses } from '../../../db/businesses';
+import { resolveActiveBusinessId, clearActiveBusiness } from '../../../db/active-business';
+import { getBusinessContext } from '../../../db/transactions';
+import {
+  getBusinessMembersWithCapital,
+  createUnclaimedMember,
+  archiveMember,
+} from '../../../db/management';
+
+const db = env.DB;
+const kv = env.KV;
+const user = Astro.locals.user;
+
+const businessId = await resolveActiveBusinessId(kv, Astro.cookies, user.id);
+if (!businessId) return Astro.redirect('/app');
+
+const ctx = await getBusinessContext(db, businessId, user.id);
+if (!ctx) {
+  await clearActiveBusiness(kv, Astro.cookies, user.id);
+  return Astro.redirect('/app');
+}
+
+if (!ctx.features.enable_investors) {
+  return Astro.redirect('/app/manage/settings');
+}
+
+if (Astro.request.method === 'POST') {
+  const formData = await Astro.request.formData();
+  const intent = String(formData.get('_intent') ?? '');
+
+  if (intent === 'create_member') {
+    const displayName = String(formData.get('display_name') ?? '').trim();
+    const role = formData.get('role') === 'OPERATOR' ? 'OPERATOR' : 'INVESTOR';
+    const contactHint = String(formData.get('contact_hint') ?? '').trim();
+
+    if (displayName) {
+      await createUnclaimedMember(db, { businessId, displayName, role, contactHint });
+    }
+  } else if (intent === 'archive_member') {
+    const id = String(formData.get('id') ?? '');
+    if (id) {
+      await archiveMember(db, { id, businessId });
+    }
+  }
+
+  return Astro.redirect('/app/manage/members');
+}
+
+const [members, allBusinesses] = await Promise.all([
+  getBusinessMembersWithCapital(db, businessId),
+  getUserBusinesses(db, user.id),
+]);
+
+const formatMoney = (val: number) =>
+  new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: ctx.business.currency,
+    maximumFractionDigits: 0,
+  }).format(val);
+---
+
+<AppLayout title="Tim & Investor" activeBusiness={ctx.business} businesses={allBusinesses} features={ctx.features}>
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <!-- Form Tambah Investor / Operator -->
+    <div class="lg:col-span-1">
+      <form method="POST" class="rounded-xl bg-white p-5 border border-slate-200 space-y-4">
+        <input type="hidden" name="_intent" value="create_member" />
+        <div>
+          <h2 class="text-sm font-bold text-slate-900">Tambah Investor / Operator</h2>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Profil bisa langsung dipakai mencatat transaksi sebelum mereka mendaftar akun.
+          </p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Peran</label>
+          <select
+            name="role"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:border-emerald-600 focus:outline-none"
+          >
+            <option value="INVESTOR">Investor (Pemodal)</option>
+            <option value="OPERATOR">Operator (Kasir / Pengelola)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Nama Tampilan</label>
+          <input
+            name="display_name"
+            type="text"
+            required
+            placeholder="Contoh: Pak Budi"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Kontak / Catatan (Opsional)</label>
+          <input
+            name="contact_hint"
+            type="text"
+            placeholder="No WA / Email"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+          />
+        </div>
+
+        <button
+          type="submit"
+          class="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors"
+        >
+          + Buat Profil
+        </button>
+      </form>
+    </div>
+
+    <!-- Daftar Anggota -->
+    <div class="lg:col-span-2 space-y-3">
+      {members.map((m) => (
+        <div class="rounded-xl bg-white p-4 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 class="font-bold text-slate-900">{m.display_name}</h3>
+              <span class="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                {m.role}
+              </span>
+              <span
+                class:list={[
+                  'rounded px-2 py-0.5 text-[10px] font-semibold',
+                  m.status === 'CLAIMED' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700',
+                ]}
+              >
+                {m.status === 'CLAIMED' ? 'Terhubung Akun' : 'Belum Diklaim'}
+              </span>
+            </div>
+
+            {m.status === 'UNCLAIMED' && m.claim_code && (
+              <p class="text-xs text-slate-500 mt-1">
+                Kode Klaim: <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-800">{m.claim_code}</code>
+              </p>
+            )}
+          </div>
+
+          <div class="flex items-center gap-4">
+            {m.net_capital !== 0 && (
+              <div class="text-right">
+                <p class="text-[11px] text-slate-400">Modal Bersih</p>
+                <p class="text-sm font-bold text-blue-600">{formatMoney(m.net_capital)}</p>
+              </div>
+            )}
+
+            {m.role !== 'OWNER' && (
+              <form method="POST" onsubmit="return confirm('Arsipkan profil anggota ini?')">
+                <input type="hidden" name="_intent" value="archive_member" />
+                <input type="hidden" name="id" value={m.id} />
+                <button
+                  type="submit"
+                  class="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                >
+                  Arsipkan
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</AppLayout>

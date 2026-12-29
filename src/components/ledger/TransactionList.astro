@@ -1,0 +1,88 @@
+---
+import type { BusinessFeatures, TransactionRow, TransactionType } from '../../db/transactions';
+
+interface Props {
+  currency: string;
+  features?: BusinessFeatures;
+  transactions: TransactionRow[];
+}
+
+const {
+  currency,
+  features = { enable_branches: false, enable_investors: false },
+  transactions,
+} = Astro.props;
+
+const formatMoney = (val: number) =>
+  new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 0,
+  }).format(val);
+
+const typeMeta: Record<TransactionType, { label: string; badge: string; sign: string; color: string }> = {
+  INCOME: { label: 'Pemasukan', badge: 'bg-emerald-50 text-emerald-700', sign: '+', color: 'text-emerald-600' },
+  EXPENSE: { label: 'Pengeluaran', badge: 'bg-rose-50 text-rose-700', sign: '-', color: 'text-rose-600' },
+  CAPITAL_IN: { label: 'Modal Masuk', badge: 'bg-blue-50 text-blue-700', sign: '+', color: 'text-blue-600' },
+  CAPITAL_OUT: { label: 'Tarik Modal', badge: 'bg-amber-50 text-amber-700', sign: '-', color: 'text-amber-600' },
+};
+---
+
+<div class="rounded-xl bg-white border border-slate-200 overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+    <h2 class="text-sm font-bold text-slate-900">Riwayat Catatan Terbaru</h2>
+    <span class="text-xs text-slate-500">{transactions.length} transaksi</span>
+  </div>
+
+  {transactions.length === 0 ? (
+    <div class="p-8 text-center">
+      <p class="text-sm font-medium text-slate-700">Belum ada catatan transaksi.</p>
+      <p class="text-xs text-slate-500 mt-1">Gunakan form di samping untuk mencatat transaksi baru.</p>
+    </div>
+  ) : (
+    <div class="divide-y divide-slate-100">
+      {transactions.map((tx) => {
+        const meta = typeMeta[tx.type] ?? typeMeta.INCOME;
+        return (
+          <div class="p-4 flex items-center justify-between gap-4 hover:bg-slate-50/60">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class={`rounded px-2 py-0.5 text-[11px] font-semibold ${meta.badge}`}>
+                  {meta.label}
+                </span>
+                <span class="text-xs text-slate-500">{tx.transaction_date}</span>
+                {features.enable_branches && tx.branch_name && (
+                  <span class="text-xs text-slate-400">• {tx.branch_name}</span>
+                )}
+                {tx.category_name && <span class="text-xs text-slate-500">• {tx.category_name}</span>}
+              </div>
+              <p class="mt-1 text-sm font-medium text-slate-900 truncate">
+                {tx.description || '(Tanpa keterangan)'}
+              </p>
+              {features.enable_investors && tx.member_name && (
+                <p class="text-xs text-slate-500 mt-0.5">Pihak: {tx.member_name}</p>
+              )}
+            </div>
+
+            <div class="flex items-center gap-3 shrink-0">
+              <span class={`text-sm font-bold ${meta.color}`}>
+                {meta.sign}{formatMoney(tx.amount)}
+              </span>
+              <form method="POST" onsubmit="return confirm('Hapus catatan ini?')">
+                <input type="hidden" name="_intent" value="delete_tx" />
+                <input type="hidden" name="tx_id" value={tx.id} />
+                <button
+                  type="submit"
+                  title="Hapus"
+                  class="text-xs text-slate-400 hover:text-rose-600 px-1.5 py-1"
+                >
+                  ✕
+                </button>
+              </form>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  )}
+</div>

@@ -1,108 +1,95 @@
 import { defineMiddleware } from 'astro:middleware';
 import { env } from 'cloudflare:workers';
-import type { MemberRole, SessionUser } from './env';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  avatar_url?: string | null;
+}
 
 export const onRequest = defineMiddleware(async (context, next) => {
-  const { url, cookies, locals, redirect } = context;
-  const db = env.DB;
+  const { pathname } = context.url;
 
-  const cookieName = env.AUTH_COOKIE_NAME || 'session_token';
-  const sessionToken = cookies.get(cookieName)?.value;
-
-  locals.user = null;
-
-  // 1. Validasi Sesi Lintas Subdomain (Production / Staging)
-  if (sessionToken) {
-    try {
-      const authApiUrl = env.AUTH_API_URL || 'https://domainkamu.com';
-      const res = await fetch(authApiUrl, {
-        headers: {
-          Cookie: `${cookieName}=${sessionToken}`,
-          Accept: 'application/json',
-        },
-      });
-
-      if (res.ok) {
-        locals.user = (await res.json()) as SessionUser;
-      }
-    } catch (err) {
-      console.error('Gagal memverifikasi sesi SSO:', err);
-    }
+  // 1. Lewati pengecekan auth untuk landing page & aset statis
+  if (pathname === '/' || pathname.startsWith('/_astro') || pathname.startsWith('/favicon')) {
+    return next();
   }
 
-  // 2. Bypass SSO saat mode Development (npm run dev)
-  if (!locals.user && import.meta.env.DEV) {
-    locals.user = {
-      id: 'dev-user-001',
-      name: 'Developer Owner',
-      email: 'dev@viagrow.local',
-      phone: '081234567890',
-      avatar_url: null,
+  // 2. Fallback Development Lokal
+  if (import.meta.env.DEV) {
+    const devUser: AuthUser = {
+      id: 'user_demo_1',
+      name: 'Owner Demo',
+      email: 'demo@local.test',
     };
+
+    await env.DB
+      .prepare(`INSERT OR IGNORE INTO users (id, name, email) VALUES (?, ?, ?)`)
+      .bind(devUser.id, devUser.name, devUser.email)
+      .run();
+
+    context.locals.user = devUser;
+    return next();
   }
 
-  // 3. Sinkronisasi profil user ke tabel `users` D1 (Upsert)
-  if (locals.user) {
-    await db
+  // 3. Verifikasi Sesi ViaAccounts di Production
+  const cookieName = env.AUTH_COOKIE_NAME || 'session_token';
+  const sessionToken = context.cookies.get(cookieName)?.value;
+
+  const redirectToLogin = () => {
+    const loginUrl = new URL(env.AUTH_LOGIN_URL || 'https://asvia.my.id');
+    loginUrl.searchParams.set('redirect_to', context.url.href);
+    return context.redirect(loginUrl.toString());
+  };
+
+  if (!sessionToken) {
+    return redirectToLogin();
+  }
+
+  try {
+    const res = await fetch(`${env.AUTH_API_URL}/api/me`, {
+      headers: {
+        Cookie: `${cookieName}=${sessionToken}`,
+        Accept: 'application/json',
+      },
+    });
+
+    if (!res.ok) {
+      return redirectToLogin();
+    }
+
+    const data = (await res.json()) as { user?: AuthUser } & Partial<AuthUser>;
+    const user = data.user ?? (data.id && data.email ? (data as AuthUser) : null);
+
+    if (!user?.id) {
+      return redirectToLogin();
+    }
+
+    await env.DB
       .prepare(
-        `INSERT INTO users (id, name, email, phone, avatar_url, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)
+        `INSERT INTO users (id, name, email, phone, avatar_url)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            email = excluded.email,
            phone = COALESCE(excluded.phone, users.phone),
-           avatar_url = excluded.avatar_url,
-           updated_at = CURRENT_TIMESTAMP`
+           avatar_url = COALESCE(excluded.avatar_url, users.avatar_url)`
       )
       .bind(
-        locals.user.id,
-        locals.user.name,
-        locals.user.email,
-        locals.user.phone ?? null,
-        locals.user.avatar_url ?? null
+        user.id,
+        user.name || 'Pengguna',
+        user.email,
+        user.phone ?? null,
+        user.avatar_url ?? null
       )
       .run();
+
+    context.locals.user = user;
+    return next();
+  } catch (err) {
+    console.error('[Auth Middleware Error]:', err);
+    return redirectToLogin();
   }
-
-  // 4. Proteksi Rute Aplikasi (/app/*)
-  if (url.pathname.startsWith('/app')) {
-    if (!locals.user) {
-      const loginUrl = env.AUTH_LOGIN_URL || 'https://domainkamu.com';
-      const returnTo = encodeURIComponent(url.href);
-      return redirect(`${loginUrl}?redirect=${returnTo}`);
-    }
-
-    // 5. Cek Keanggotaan Tenant jika berada di rute /app/[tenantId]/...
-    const match = url.pathname.match(/^\/app\/([^/]+)/);
-    const tenantId = match?.[1];
-
-    if (tenantId) {
-      const member = await db
-        .prepare(
-          `SELECT id, tenant_id, display_name
-           FROM tenant_members
-           WHERE tenant_id = ?1 AND user_id = ?2 AND status = 'CLAIMED'`
-        )
-        .bind(tenantId, locals.user.id)
-        .first<{ id: string; tenant_id: string; display_name: string }>();
-
-      if (!member) {
-        return redirect('/app');
-      }
-
-      const rolesResult = await db
-        .prepare(`SELECT role FROM tenant_member_roles WHERE tenant_member_id = ?1`)
-        .bind(member.id)
-        .all<{ role: MemberRole }>();
-
-      locals.tenantMember = {
-        id: member.id,
-        tenant_id: member.tenant_id,
-        display_name: member.display_name,
-        roles: rolesResult.results.map((r) => r.role),
-      };
-    }
-  }
-
-  return next();
 });

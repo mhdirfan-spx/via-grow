@@ -1,0 +1,75 @@
+---
+import type { TransactionRow } from '../../db/transactions';
+
+interface Props {
+  currency: string;
+  showBranches: boolean;
+  transactions: TransactionRow[];
+}
+
+const { currency, showBranches, transactions } = Astro.props;
+
+const formatMoney = (val: number) =>
+  new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 0,
+  }).format(val);
+---
+
+<div class="rounded-xl bg-white border border-slate-200 overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+    <h2 class="text-sm font-bold text-slate-900">Riwayat Modal Investor</h2>
+    <a href="/app/manage/transactions" class="text-xs font-medium text-emerald-700 hover:underline">
+      Lihat Semua di Catatan Kas →
+    </a>
+  </div>
+
+  {transactions.length === 0 ? (
+    <div class="p-8 text-center">
+      <p class="text-sm font-medium text-slate-700">Belum ada transaksi modal.</p>
+      <p class="text-xs text-slate-500 mt-1">Setiap transaksi modal yang dicatat akan otomatis masuk ke Catatan Kas.</p>
+    </div>
+  ) : (
+    <div class="divide-y divide-slate-100">
+      {transactions.map((tx) => {
+        const isCapIn = tx.type === 'CAPITAL_IN';
+        return (
+          <div class="p-4 flex items-center justify-between gap-4 hover:bg-slate-50/60">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span
+                  class:list={[
+                    'rounded px-2 py-0.5 text-[11px] font-semibold',
+                    isCapIn ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700',
+                  ]}
+                >
+                  {isCapIn ? 'Modal Masuk' : 'Tarik Modal'}
+                </span>
+                <span class="text-xs font-semibold text-slate-800">{tx.member_name || 'Tanpa Nama'}</span>
+                <span class="text-xs text-slate-400">• {tx.transaction_date}</span>
+                {showBranches && tx.branch_name && (
+                  <span class="text-xs text-slate-400">• {tx.branch_name}</span>
+                )}
+              </div>
+              <p class="mt-1 text-sm text-slate-600 truncate">{tx.description || '(Tanpa keterangan)'}</p>
+            </div>
+
+            <div class="flex items-center gap-3 shrink-0">
+              <span class:list={['text-sm font-bold', isCapIn ? 'text-blue-600' : 'text-amber-600']}>
+                {isCapIn ? '+' : '-'}{formatMoney(tx.amount)}
+              </span>
+              <form method="POST" onsubmit="return confirm('Hapus catatan modal ini?')">
+                <input type="hidden" name="_intent" value="delete_tx" />
+                <input type="hidden" name="tx_id" value={tx.id} />
+                <button type="submit" title="Hapus" class="text-xs text-slate-400 hover:text-rose-600 px-1.5 py-1">
+                  ✕
+                </button>
+              </form>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  )}
+</div>

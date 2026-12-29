@@ -1,99 +1,145 @@
 ---
-import { Badge, Nav, Navbar, Shell, Sidebar } from '@asvia/ui-astro';
 import BaseLayout from './BaseLayout.astro';
-import { getTenantNavGroups } from '../lib/navigation';
-import type { MemberRole } from '../env';
+import type { BusinessFeatures } from '../db/transactions';
+
+interface BusinessItem {
+  id: string;
+  name: string;
+}
 
 interface Props {
   title: string;
-  tenantName?: string;
-  tenantId?: string;
-  roles?: MemberRole[];
+  activeBusiness?: BusinessItem;
+  businesses?: BusinessItem[];
+  features?: BusinessFeatures;
 }
 
-const { title, tenantName, tenantId, roles = [] } = Astro.props;
-const user = Astro.locals.user;
+const {
+  title,
+  activeBusiness,
+  businesses = activeBusiness ? [activeBusiness] : [],
+  features = { enable_investors: false, enable_branches: false, enable_profit_sharing: false },
+} = Astro.props;
+
 const currentPath = Astro.url.pathname;
 
-const navGroups = tenantId ? getTenantNavGroups(tenantId, roles, currentPath) : [];
-const hasSidebar = navGroups.length > 0;
+const navItems = activeBusiness
+  ? [
+      { href: '/app/manage', label: 'Ringkasan' },
+      { href: '/app/manage/transactions', label: 'Catatan Kas' },
+      ...(features.enable_investors ? [{ href: '/app/manage/investments', label: 'Investment' }] : []),
+      ...(features.enable_branches ? [{ href: '/app/manage/branches', label: 'Cabang' }] : []),
+      ...(features.enable_profit_sharing ? [{ href: '/app/manage/profit-sharing', label: 'Bagi Hasil' }] : []),
+      { href: '/app/manage/members', label: 'Member' },
+      { href: '/app/manage/settings', label: 'Pengaturan' },
+    ]
+  : [{ href: '/app', label: 'Daftar Bisnis' }];
+
+const isActive = (href: string) =>
+  href === '/app' || href === '/app/manage'
+    ? currentPath === href
+    : currentPath.startsWith(href);
 ---
 
-<BaseLayout title={`${title} — Via Grow`}>
-  <Shell maxWidthClass="max-w-6xl">
-    {/* Navbar Bawaan @asvia/ui-astro */}
-    <Navbar
-      slot="navbar"
-      brandName="Via Grow"
-      brandHref="/app"
-      showMenuButton={hasSidebar}
-      showCollapseButton={hasSidebar}
-      showThemeToggle={true}
-    >
-      {user && (
-        <div class="flex items-center gap-3">
-          <div class="hidden sm:block text-right">
-            <p class="text-sm font-medium leading-none text-ink">{user.name}</p>
-            <p class="text-xs text-muted mt-1">{user.email}</p>
-          </div>
-          {user.avatar_url ? (
-            <img
-              src={user.avatar_url}
-              alt={user.name}
-              class="w-8 h-8 rounded-full object-cover border border-border"
-            />
-          ) : (
-            <div class="w-8 h-8 rounded-full bg-accent text-bg flex items-center justify-center text-xs font-bold">
-              {user.name.charAt(0).toUpperCase()}
-            </div>
-          )}
-        </div>
-      )}
-    </Navbar>
-
-    {/* Sidebar & Nav Bawaan @asvia/ui-astro */}
-    {hasSidebar && (
-      <Sidebar slot="sidebar">
-        {tenantName && (
-          <a
-            slot="header"
-            href="/app"
-            title="Ganti atau Tambah Bisnis"
-            class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-border bg-bg hover:border-accent/50 transition"
-          >
-            <div class="min-w-0">
-              <p class="text-[10px] uppercase tracking-wider text-muted font-semibold">Bisnis Aktif</p>
-              <p class="text-sm font-bold text-ink truncate">{tenantName}</p>
-            </div>
-            <svg class="w-4 h-4 text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l4-4 4 4m0 6l-4 4-4-4" />
-            </svg>
+<BaseLayout title={title}>
+  <div class="min-h-full flex flex-col md:flex-row">
+    <!-- Sidebar Desktop -->
+    <aside class="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200">
+      <div class="p-4 border-b border-slate-200">
+        {activeBusiness && businesses.length > 0 ? (
+          <>
+            <label for="desktop-biz-select" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Bisnis Aktif
+            </label>
+            <form method="POST" action="/app">
+              <input type="hidden" name="_intent" value="select" />
+              <input type="hidden" name="redirect_to" value={currentPath} />
+              <select
+                id="desktop-biz-select"
+                name="business_id"
+                onchange="this.form.submit()"
+                class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-800 focus:border-emerald-600 focus:outline-none"
+              >
+                {businesses.map((biz) => (
+                  <option value={biz.id} selected={biz.id === activeBusiness.id}>
+                    {biz.name}
+                  </option>
+                ))}
+              </select>
+            </form>
+          </>
+        ) : (
+          <a href="/app" class="block py-1 text-base font-bold text-slate-900 tracking-tight">
+            ViaGrow
           </a>
         )}
+      </div>
 
-        <Nav groups={navGroups} ariaLabel="Menu Bisnis" />
+      <nav class="flex-1 px-3 py-4 space-y-1">
+        {navItems.map((item) => (
+          <a
+            href={item.href}
+            class:list={[
+              'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              isActive(item.href)
+                ? 'bg-emerald-50 text-emerald-700 font-semibold'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+            ]}
+          >
+            <span>{item.label}</span>
+          </a>
+        ))}
+      </nav>
 
-        <div slot="footer" class="p-3 border-t border-border bg-bg/40">
-          <p class="text-[11px] text-muted mb-2">Peran Anda di Bisnis Ini</p>
-          <div class="flex flex-wrap gap-1.5">
-            {roles.map((role) => (
-              <Badge tone="neutral">{role}</Badge>
-            ))}
-          </div>
-        </div>
-      </Sidebar>
-    )}
+      <div class="p-4 border-t border-slate-200">
+        <a
+          href="/app"
+          class="flex items-center justify-center w-full rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs font-medium text-slate-600 hover:border-emerald-500 hover:text-emerald-700 transition-colors"
+        >
+          {activeBusiness ? '⇄ Kelola Semua Bisnis' : '+ Buat Bisnis Baru'}
+        </a>
+      </div>
+    </aside>
 
-    {/* Konten Utama Halaman */}
-    <slot />
+    <!-- Konten Utama -->
+    <div class="flex-1 md:pl-64 flex flex-col pb-20 md:pb-8">
+      <header class="sticky top-0 z-20 flex items-center justify-between bg-white border-b border-slate-200 px-4 py-3 md:hidden">
+        <span class="font-bold text-slate-900 truncate max-w-[200px]">
+          {activeBusiness ? activeBusiness.name : 'ViaGrow'}
+        </span>
+        {activeBusiness && (
+          <a
+            href="/app/manage"
+            class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            + Catat
+          </a>
+        )}
+      </header>
 
-    {/* Footer */}
-    <div
-      slot="footer"
-      class="w-full px-4 md:px-8 py-4 border-t border-border text-xs text-muted flex flex-wrap items-center justify-between gap-2"
-    >
-      <span>&copy; {new Date().getFullYear()} Via Grow</span>
-      <span>Pencatatan Bisnis & Kemitraan</span>
+      <header class="hidden md:flex items-center justify-between bg-white border-b border-slate-200 px-8 py-4">
+        <h1 class="text-lg font-bold text-slate-900">{title}</h1>
+        <slot name="header-action" />
+      </header>
+
+      <main class="flex-1 px-4 py-5 md:px-8 md:py-6 max-w-6xl w-full mx-auto">
+        <slot />
+      </main>
     </div>
-  </Shell>
+
+    <!-- Bottom Navigation Mobile -->
+    <nav class="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex justify-around py-2 md:hidden">
+      {navItems.map((item) => (
+        <a
+          href={item.href}
+          class:list={[
+            'flex flex-col items-center px-3 py-1 text-[11px] font-medium',
+            isActive(item.href) ? 'text-emerald-600 font-semibold' : 'text-slate-500',
+          ]}
+        >
+          <span>{item.label}</span>
+        </a>
+      ))}
+    </nav>
+  </div>
 </BaseLayout>

@@ -10,7 +10,9 @@
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
-    "generate-types": "cf workers types"
+    "generate-types": "cf workers types",
+    "db:migrate:local": "cf d1 migrations apply 9eb155f8-2f45-4ec7-bb06-92ac69f824c2 --dir 'migrations' --local",
+    "db:migrate:remote": "cf d1 migrations apply 9eb155f8-2f45-4ec7-bb06-92ac69f824c2 --dir 'migrations'"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^15.0.0",

@@ -1,0 +1,83 @@
+---
+import type { RoleShareConfig } from '../../db/profit-sharing';
+
+interface Props {
+  config: RoleShareConfig;
+}
+
+const { config } = Astro.props;
+const totalPct = config.owner_pct + config.investor_pct + config.operator_pct;
+
+const fields = [
+  {
+    name: 'owner_pct',
+    label: 'Owner',
+    desc: 'Dihitung dari seluruh laba bersih bisnis',
+    value: config.owner_pct,
+  },
+  {
+    name: 'investor_pct',
+    label: 'Investor',
+    desc: 'Dibagi prorata sesuai saldo modal & alokasi cabang',
+    value: config.investor_pct,
+  },
+  {
+    name: 'operator_pct',
+    label: 'Operator',
+    desc: 'Dibagi sesuai kontribusi transaksi masing-masing operator',
+    value: config.operator_pct,
+  },
+];
+---
+
+<form method="POST" class="rounded-xl bg-white p-5 border border-slate-200 space-y-4">
+  <input type="hidden" name="_intent" value="save_shares" />
+
+  <div class="flex items-center justify-between">
+    <h2 class="text-sm font-bold text-slate-900">Komposisi Bagi Hasil</h2>
+    <span
+      class:list={[
+        'rounded-full px-2.5 py-0.5 text-xs font-bold',
+        totalPct === 100 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700',
+      ]}
+    >
+      Total: {totalPct}%
+    </span>
+  </div>
+
+  <div class="divide-y divide-slate-100 border-t border-b border-slate-100">
+    {fields.map((f) => (
+      <div class="py-3 flex items-center justify-between gap-3">
+        <div>
+          <p class="text-sm font-semibold text-slate-900">{f.label}</p>
+          <p class="text-[11px] text-slate-500">{f.desc}</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <input
+            type="number"
+            name={f.name}
+            min="0"
+            max="100"
+            step="0.5"
+            value={f.value}
+            class="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-right font-semibold focus:border-emerald-600 focus:outline-none"
+          />
+          <span class="text-xs font-semibold text-slate-500">%</span>
+        </div>
+      </div>
+    ))}
+  </div>
+
+  {totalPct !== 100 && (
+    <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+      Total saat ini <strong>{totalPct}%</strong>. Pastikan total ketiganya berjumlah <strong>100%</strong>.
+    </p>
+  )}
+
+  <button
+    type="submit"
+    class="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 transition-colors"
+  >
+    Simpan Komposisi
+  </button>
+</form>

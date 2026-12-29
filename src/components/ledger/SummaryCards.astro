@@ -1,0 +1,52 @@
+---
+import type { BusinessFeatures } from '../../db/transactions';
+
+interface Props {
+  currency: string;
+  features?: BusinessFeatures;
+  summary: {
+    cashBalance: number;
+    total_income: number;
+    total_expense: number;
+    netCapital: number;
+  };
+}
+
+const {
+  currency,
+  features = { enable_branches: false, enable_investors: false },
+  summary,
+} = Astro.props;
+
+const formatMoney = (val: number) =>
+  new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 0,
+  }).format(val);
+
+const showCapitalCard = features.enable_investors || summary.netCapital !== 0;
+
+const cards = [
+  { label: 'Saldo Kas Saat Ini', value: summary.cashBalance, color: 'text-slate-900' },
+  { label: 'Total Pemasukan', value: summary.total_income, color: 'text-emerald-600' },
+  { label: 'Total Pengeluaran', value: summary.total_expense, color: 'text-rose-600' },
+  ...(showCapitalCard
+    ? [{ label: 'Modal Bersih', value: summary.netCapital, color: 'text-blue-600' }]
+    : []),
+];
+---
+
+<div
+  class:list={[
+    'grid grid-cols-1 gap-4 mb-6',
+    showCapitalCard ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3',
+  ]}
+>
+  {cards.map((card) => (
+    <div class="rounded-xl bg-white p-4 border border-slate-200">
+      <p class="text-xs font-medium text-slate-500">{card.label}</p>
+      <p class={`mt-1 text-xl font-bold ${card.color}`}>{formatMoney(card.value)}</p>
+    </div>
+  ))}
+</div>
